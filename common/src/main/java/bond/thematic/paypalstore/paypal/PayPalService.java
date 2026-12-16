@@ -290,6 +290,31 @@ public class PayPalService {
         });
     }
 
+    /**
+     * The order status in a PayPal reply, or "UNKNOWN" when the reply has none. PayPal's gateway sometimes answers
+     * with plain text instead of JSON; callers poll again on any status they don't act on.
+     */
+    static String orderStatus(String what, String orderId, int httpStatus, String body) {
+        try {
+            com.google.gson.JsonElement json = gson.fromJson(body, com.google.gson.JsonElement.class);
+            if (json != null && json.isJsonObject()) {
+                com.google.gson.JsonElement status = json.getAsJsonObject().get("status");
+                if (status != null && status.isJsonPrimitive()) {
+                    return status.getAsString();
+                }
+            }
+        } catch (com.google.gson.JsonParseException e) {
+            // Not JSON; reported below
+        }
+        String start = body == null ? "" : body.replaceAll("\\s+", " ").trim();
+        if (start.length() > 200) {
+            start = start.substring(0, 200) + "...";
+        }
+        System.err.println("PayPal " + what + " for order " + orderId + " returned no status (HTTP " + httpStatus
+                + "), will retry: " + start);
+        return "UNKNOWN";
+    }
+
     public static CompletableFuture<String> captureOrder(String orderId) {
         return getAccessToken().thenCompose(token -> {
             HttpRequest request = HttpRequest.newBuilder()
@@ -301,11 +326,7 @@ public class PayPalService {
                     .build();
 
             return client.sendAsync(request, HttpResponse.BodyHandlers.ofString())
-                    .thenApply(HttpResponse::body)
-                    .thenApply(body -> {
-                        JsonObject json = gson.fromJson(body, JsonObject.class);
-                        return json.get("status").getAsString();
-                    });
+                    .thenApply(response -> orderStatus("capture", orderId, response.statusCode(), response.body()));
         });
     }
 
@@ -318,11 +339,7 @@ public class PayPalService {
                     .build();
 
             return client.sendAsync(request, HttpResponse.BodyHandlers.ofString())
-                    .thenApply(HttpResponse::body)
-                    .thenApply(body -> {
-                        JsonObject json = gson.fromJson(body, JsonObject.class);
-                        return json.get("status").getAsString();
-                    });
+                    .thenApply(response -> orderStatus("status check", orderId, response.statusCode(), response.body()));
         });
     }
 
