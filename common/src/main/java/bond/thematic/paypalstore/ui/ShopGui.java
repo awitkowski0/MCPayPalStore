@@ -40,7 +40,7 @@ public class ShopGui {
     public static void open(ServerPlayer player, int page) {
         List<StoreConfig.StoreItem> visible = new ArrayList<>();
         for (StoreConfig.StoreItem item : StoreConfig.get().items) {
-            if (bond.thematic.paypalstore.integration.PermissionIntegration.hasPermission(player,
+            if (item.offeredAt(System.currentTimeMillis()) && bond.thematic.paypalstore.integration.PermissionIntegration.hasPermission(player,
                     item.requiredPermission)) {
                 visible.add(item);
             }
@@ -91,12 +91,17 @@ public class ShopGui {
 
     static String priceLine(StoreConfig.StoreItem item, Price price) {
         StoreConfig.Messages messages = StoreConfig.get().messages;
-        String line = (price.onSale() ? messages.salePriceFormat.replace("%percent%", price.percent())
+        if (item.isSubscription) {
+            // The server may word priceFormat as it likes, so the periods go after it.
+            double first = item.intro == null ? item.price : item.intro.price;
+            return messages.priceFormat.replace("%price%", Billing.money(first)).replace("%currency%", item.currency)
+                    .replace("&", "§") + Billing.after(item.price, item.currency, item.interval, item.intervalCount, item.intro);
+        }
+        return (price.onSale() ? messages.salePriceFormat.replace("%percent%", price.percent())
                 .replace("%regular%", Billing.money(price.regular())) : messages.priceFormat)
                 .replace("%price%", Billing.money(price.amount()))
                 .replace("%currency%", item.currency)
                 .replace("&", "§");
-        return item.isSubscription ? line + " / " + Billing.describe(item.interval, item.intervalCount) : line;
     }
 
     static String saleEndsLine(Price price) {
@@ -104,6 +109,13 @@ public class ShopGui {
                 .replace("%sale%", price.sale().name == null ? "Sale" : price.sale().name)
                 .replace("%time%", Sale.describe(price.sale().endMillis() - System.currentTimeMillis()))
                 .replace("&", "§");
+    }
+
+    /** Null for an item that stays in the store. */
+    static String offerEndsLine(StoreConfig.StoreItem item) {
+        long ends = item.offerEnds();
+        return ends == Long.MAX_VALUE ? null : StoreConfig.get().messages.offerEnds
+                .replace("%time%", Sale.describe(ends - System.currentTimeMillis())).replace("&", "§");
     }
 
     private static ItemStack buildListing(StoreConfig.StoreItem item) {
@@ -127,6 +139,10 @@ public class ShopGui {
         lore.add(Component.literal(priceLine(item, price)).withStyle(net.minecraft.ChatFormatting.GOLD));
         if (price.onSale()) {
             lore.add(Component.literal(saleEndsLine(price)));
+        }
+        String offerEnds = offerEndsLine(item);
+        if (offerEnds != null) {
+            lore.add(Component.literal(offerEnds));
         }
 
         if (item.requiredPermission != null && !item.requiredPermission.isEmpty()) {

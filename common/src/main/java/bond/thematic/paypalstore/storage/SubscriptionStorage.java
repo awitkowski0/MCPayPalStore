@@ -88,10 +88,15 @@ public class SubscriptionStorage {
         return Set.copyOf(pendingSubscriptions.keySet());
     }
 
-    /** Whether the player already pays for this item, so a second subscription would charge them twice. */
+    /** Whether the player ever subscribed to this item. */
+    public static boolean hasHad(UUID playerUUID, String itemId) {
+        return subscriptions.getOrDefault(playerUUID, List.of()).stream().anyMatch(sub -> sub.itemId.equals(itemId));
+    }
+
+    /** Whether the player already pays for this item or one with the same perks, so a second subscription would charge them twice. */
     public static boolean isSubscribed(UUID playerUUID, String itemId) {
         return subscriptions.getOrDefault(playerUUID, List.of()).stream()
-                .anyMatch(sub -> sub.itemId.equals(itemId) && Billing.willCharge(sub));
+                .anyMatch(sub -> StoreConfig.samePerks(sub.itemId, itemId) && Billing.willCharge(sub));
     }
 
     public static void addSubscription(UUID playerUUID, String username, StoreConfig.StoreItem item,
@@ -100,7 +105,7 @@ public class SubscriptionStorage {
         PlayerSubscription sub = new PlayerSubscription();
         sub.itemId = item.id;
         sub.startTime = now;
-        sub.expiryTime = Billing.addPeriod(now, item.interval, item.intervalCount);
+        sub.expiryTime = Billing.firstPeriodEnd(now, item.interval, item.intervalCount, item.intro);
         sub.paypalSubscriptionId = paypalSubscriptionId;
         sub.active = true;
         sub.username = username;
@@ -162,9 +167,9 @@ public class SubscriptionStorage {
                 sub.active = false;
                 changed = true;
                 boolean replaced = entry.getValue().stream()
-                        .anyMatch(other -> other != sub && other.active && other.itemId.equals(sub.itemId));
+                        .anyMatch(other -> other != sub && other.active && StoreConfig.samePerks(other.itemId, sub.itemId));
                 if (replaced) {
-                    // Cancelled, then subscribed again before the old period ran out: the perks stay.
+                    // Subscribed again, or to an item with the same perks, before the old period ran out: the perks stay.
                     continue;
                 }
                 System.out.println("Subscription " + sub.paypalSubscriptionId + " expired for " + uuid + " item " + sub.itemId);

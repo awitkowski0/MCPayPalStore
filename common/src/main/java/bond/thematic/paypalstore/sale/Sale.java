@@ -80,7 +80,8 @@ public class Sale {
         return millis(ends);
     }
 
-    private static long millis(String date) {
+    /** Epoch millis of a date in the config; throws DateTimeException when it does not read. */
+    public static long millis(String date) {
         String text = date.trim();
         try {
             return OffsetDateTime.parse(text).toInstant().toEpochMilli();

@@ -51,6 +51,34 @@ public final class Billing {
         return (sandbox ? "sandbox" : "live") + "|" + money(price) + "|" + currency + "|" + interval(interval) + "|" + count(count);
     }
 
+    /** As above, for a plan that opens with an intro price. */
+    public static String planKey(boolean sandbox, double price, String currency, String interval, int count, Intro intro) {
+        String key = planKey(sandbox, price, currency, interval, count);
+        return intro == null ? key
+                : key + "|intro|" + money(intro.price) + "|" + interval(intro.interval) + "|" + count(intro.intervalCount);
+    }
+
+    /** "15.00 USD / month", or "30.00 USD for 3 months, then 15.00 USD / month". */
+    public static String terms(double price, String currency, String interval, int count, Intro intro) {
+        return money(intro == null ? price : intro.price) + " " + currency + after(price, currency, interval, count, intro);
+    }
+
+    /** What follows the first price: " / month", or " for 3 months, then 15.00 USD / month". */
+    public static String after(double price, String currency, String interval, int count, Intro intro) {
+        String period = " / " + describe(interval, count);
+        if (intro == null) {
+            return period;
+        }
+        String first = count(intro.intervalCount) == 1 ? "1 " + describe(intro.interval, 1)
+                : describe(intro.interval, intro.intervalCount);
+        return " for " + first + ", then " + money(price) + " " + currency + period;
+    }
+
+    /** The end of the first paid period, until PayPal says when it charges next. */
+    public static long firstPeriodEnd(long start, String interval, int count, Intro intro) {
+        return intro == null ? addPeriod(start, interval, count) : addPeriod(start, intro.interval, intro.intervalCount);
+    }
+
     /** PayPal wants a dot whatever the server's language is. */
     public static String money(double amount) {
         return String.format(Locale.ROOT, "%.2f", amount);

@@ -32,6 +32,11 @@ public class SubscriptionManager {
                     .withStyle(ChatFormatting.YELLOW));
             return;
         }
+        if (item.intro != null && SubscriptionStorage.hasHad(player.getUUID(), item.id)) {
+            player.sendSystemMessage(Component.literal("You have already used this offer. It is once per player.")
+                    .withStyle(ChatFormatting.YELLOW));
+            return;
+        }
         player.sendSystemMessage(
                 Component.literal("Processing subscription details...").withStyle(ChatFormatting.GRAY));
 
@@ -109,7 +114,7 @@ public class SubscriptionManager {
 
     private static CompletableFuture<String> ensurePlan(StoreConfig.StoreItem item, String productId) {
         String key = productId + "|" + Billing.planKey(StoreConfig.get().sandbox, item.price, item.currency, item.interval,
-                item.intervalCount);
+                item.intervalCount, item.intro);
         if (item.cachedPlanId != null && !item.cachedPlanId.isEmpty() && key.equals(item.cachedPlanKey)) {
             return CompletableFuture.completedFuture(item.cachedPlanId);
         }

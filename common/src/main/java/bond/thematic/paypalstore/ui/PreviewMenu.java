@@ -91,8 +91,7 @@ public class PreviewMenu extends ChestMenu {
         ItemStack buy = new ItemStack(Items.GREEN_CONCRETE);
         String buyStr;
         if (item.isSubscription) {
-            buyStr = "Subscribe for " + Billing.money(item.price) + " " + item.currency + " / "
-                    + Billing.describe(item.interval, item.intervalCount);
+            buyStr = "Subscribe for " + Billing.terms(item.price, item.currency, item.interval, item.intervalCount, item.intro);
         } else {
             buyStr = StoreConfig.get().messages.buyButton
                     .replace("%price%", Billing.money(price.amount()))
@@ -104,9 +103,17 @@ public class PreviewMenu extends ChestMenu {
         } else {
             buy.setHoverName(Component.empty());
         }
+        java.util.List<String> notes = new java.util.ArrayList<>();
         if (price.onSale()) {
+            notes.add(ShopGui.priceLine(item, price));
+            notes.add(ShopGui.saleEndsLine(price));
+        }
+        if (ShopGui.offerEndsLine(item) != null) {
+            notes.add(ShopGui.offerEndsLine(item));
+        }
+        if (!notes.isEmpty()) {
             net.minecraft.nbt.ListTag lore = new net.minecraft.nbt.ListTag();
-            for (String line : java.util.List.of(ShopGui.priceLine(item, price), ShopGui.saleEndsLine(price))) {
+            for (String line : notes) {
                 lore.add(net.minecraft.nbt.StringTag.valueOf(Component.Serializer.toJson(Component.literal(line))));
             }
             buy.getOrCreateTagElement("display").put("Lore", lore);
@@ -255,6 +262,11 @@ public class PreviewMenu extends ChestMenu {
             if (slotId == SLOT_BUY) { // Buy Button
                 if (this.player != null && this.item != null) {
                     this.player.closeContainer();
+
+                    if (!item.offeredAt(System.currentTimeMillis())) {
+                        this.player.sendSystemMessage(Component.literal("This offer has ended.").withStyle(ChatFormatting.YELLOW));
+                        return;
+                    }
 
                     if (item.paymentUrl != null && !item.paymentUrl.isEmpty()) {
                         // Use static NCP link

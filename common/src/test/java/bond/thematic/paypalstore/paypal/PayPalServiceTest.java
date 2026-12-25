@@ -75,6 +75,29 @@ class PayPalServiceTest {
     }
 
     @Test
+    void anIntroIsChargedOnceBeforeTheNormalPrice() {
+        StoreConfig.StoreItem item = vip();
+        item.intro = new bond.thematic.paypalstore.billing.Intro();
+        item.intro.price = 30;
+        item.intro.intervalCount = 3;
+        PayPalService.createPlan(item, "PROD-1").join();
+        var cycles = received.get("/v1/billing/plans").getAsJsonArray("billing_cycles");
+        assertEquals(2, cycles.size());
+        JsonObject first = cycles.get(0).getAsJsonObject();
+        assertEquals("TRIAL", first.get("tenure_type").getAsString());
+        assertEquals(1, first.get("sequence").getAsInt());
+        assertEquals(1, first.get("total_cycles").getAsInt());
+        assertEquals(3, first.getAsJsonObject("frequency").get("interval_count").getAsInt());
+        assertEquals("30.00", first.getAsJsonObject("pricing_scheme").getAsJsonObject("fixed_price").get("value").getAsString());
+        JsonObject then = cycles.get(1).getAsJsonObject();
+        assertEquals("REGULAR", then.get("tenure_type").getAsString());
+        assertEquals(2, then.get("sequence").getAsInt());
+        assertEquals(0, then.get("total_cycles").getAsInt());
+        assertEquals(1, then.getAsJsonObject("frequency").get("interval_count").getAsInt());
+        assertEquals("15.00", then.getAsJsonObject("pricing_scheme").getAsJsonObject("fixed_price").get("value").getAsString());
+    }
+
+    @Test
     void anOrderChargesTheSalePrice() {
         StoreConfig.StoreItem rank = vip();
         rank.isSubscription = false;
