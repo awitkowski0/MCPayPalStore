@@ -1,10 +1,12 @@
 package bond.thematic.paypalstore.storage;
 
+import bond.thematic.paypalstore.billing.Billing;
+import bond.thematic.paypalstore.billing.PendingSubscription;
+import bond.thematic.paypalstore.billing.PlayerSubscription;
 import bond.thematic.paypalstore.config.StoreConfig;
 import bond.thematic.paypalstore.paypal.PayPalService;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.reflect.TypeToken;
 import dev.architectury.platform.Platform;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -14,6 +16,7 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -26,6 +29,9 @@ public class SubscriptionStorage {
     // Map<PlayerUUID, List<String>> pendingCommands
     private static Map<UUID, List<String>> pendingCommands = new ConcurrentHashMap<>();
 
+    // PayPal subscription id -> who it is for, until the player approves it
+    private static Map<String, PendingSubscription> pendingSubscriptions = new ConcurrentHashMap<>();
+
     public static void load() {
         if (Files.exists(DATA_PATH)) {
             try (FileReader reader = new FileReader(DATA_PATH.toFile())) {
@@ -35,6 +41,8 @@ public class SubscriptionStorage {
                         subscriptions = new ConcurrentHashMap<>(data.subscriptions);
                     if (data.pendingCommands != null)
                         pendingCommands = new ConcurrentHashMap<>(data.pendingCommands);
+                    if (data.pendingSubscriptions != null)
+                        pendingSubscriptions = new ConcurrentHashMap<>(data.pendingSubscriptions);
                 }
             } catch (IOException e) {
                 e.printStackTrace();
@@ -42,56 +50,66 @@ public class SubscriptionStorage {
         }
     }
 
-    public static void save() {
-        try (FileWriter writer = new FileWriter(DATA_PATH.toFile())) {
-            StorageData data = new StorageData();
-            data.subscriptions = subscriptions;
-            data.pendingCommands = pendingCommands;
-            GSON.toJson(data, writer);
+    /** Written beside the file and moved over it, so a crash halfway leaves the old records. */
+    public static synchronized void save() {
+        Path written = DATA_PATH.resolveSibling(DATA_PATH.getFileName() + ".tmp");
+        try {
+            try (FileWriter writer = new FileWriter(written.toFile())) {
+                StorageData data = new StorageData();
+                data.subscriptions = subscriptions;
+                data.pendingCommands = pendingCommands;
+                data.pendingSubscriptions = pendingSubscriptions;
+                GSON.toJson(data, writer);
+            }
+            Files.move(written, DATA_PATH, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
             e.printStackTrace();
         }
     }
 
-    public static void addSubscription(UUID playerUUID, String username, StoreConfig.StoreItem item,
-            String paypalSubscriptionId) {
-        long now = System.currentTimeMillis();
-        long expiry = calculateExpiry(now, item.interval, item.intervalCount);
-
-        PlayerSubscription sub = new PlayerSubscription();
-        sub.itemId = item.id;
-        sub.startTime = now;
-        sub.expiryTime = expiry;
-        sub.paypalSubscriptionId = paypalSubscriptionId;
-        sub.active = true;
-        sub.username = username;
-
-        subscriptions.computeIfAbsent(playerUUID, k -> new ArrayList<>()).add(sub);
+    public static void addPending(String paypalSubscriptionId, PendingSubscription pending) {
+        pendingSubscriptions.put(paypalSubscriptionId, pending);
         save();
     }
 
-    private static long calculateExpiry(long start, String interval, int count) {
-        Calendar cal = Calendar.getInstance();
-        cal.setTimeInMillis(start);
+    public static PendingSubscription pending(String paypalSubscriptionId) {
+        return pendingSubscriptions.get(paypalSubscriptionId);
+    }
 
-        switch (interval.toUpperCase()) {
-            case "DAY":
-                cal.add(Calendar.DAY_OF_YEAR, count);
-                break;
-            case "WEEK":
-                cal.add(Calendar.WEEK_OF_YEAR, count);
-                break;
-            case "MONTH":
-                cal.add(Calendar.MONTH, count);
-                break;
-            case "YEAR":
-                cal.add(Calendar.YEAR, count);
-                break;
-            default:
-                cal.add(Calendar.MONTH, count); // Default
-                break;
+    public static PendingSubscription removePending(String paypalSubscriptionId) {
+        PendingSubscription pending = pendingSubscriptions.remove(paypalSubscriptionId);
+        if (pending != null) {
+            save();
         }
-        return cal.getTimeInMillis();
+        return pending;
+    }
+
+    public static Set<String> pendingIds() {
+        return Set.copyOf(pendingSubscriptions.keySet());
+    }
+
+    /** Whether the player already pays for this item, so a second subscription would charge them twice. */
+    public static boolean isSubscribed(UUID playerUUID, String itemId) {
+        return subscriptions.getOrDefault(playerUUID, List.of()).stream()
+                .anyMatch(sub -> sub.itemId.equals(itemId) && Billing.willCharge(sub));
+    }
+
+    public static void addSubscription(UUID playerUUID, String username, StoreConfig.StoreItem item,
+            String paypalSubscriptionId, PayPalService.SubscriptionDetails details) {
+        long now = System.currentTimeMillis();
+        PlayerSubscription sub = new PlayerSubscription();
+        sub.itemId = item.id;
+        sub.startTime = now;
+        sub.expiryTime = Billing.addPeriod(now, item.interval, item.intervalCount);
+        sub.paypalSubscriptionId = paypalSubscriptionId;
+        sub.active = true;
+        sub.username = username;
+        sub.expiryCommands = new ArrayList<>(item.expiryCommands);
+        Billing.update(sub, details.status, details.lastPaymentTime, details.nextBillingTime, item.interval,
+                item.intervalCount, now);
+
+        subscriptions.computeIfAbsent(playerUUID, k -> new ArrayList<>()).add(sub);
+        save();
     }
 
     public static void processCommand(MinecraftServer server, UUID uuid, String command) {
@@ -126,27 +144,38 @@ public class SubscriptionStorage {
         }
     }
 
+    private static StoreConfig.StoreItem item(String itemId) {
+        return StoreConfig.get().items.stream().filter(i -> i.id.equals(itemId)).findFirst().orElse(null);
+    }
+
+    /** Ends the perks of every subscription whose paid period is over. */
     public static void checkExpiry(MinecraftServer server) {
         long now = System.currentTimeMillis();
         boolean changed = false;
 
         for (Map.Entry<UUID, List<PlayerSubscription>> entry : subscriptions.entrySet()) {
             UUID uuid = entry.getKey();
-
             for (PlayerSubscription sub : entry.getValue()) {
-                if (sub.active && now > sub.expiryTime) {
-                    // Expired!
-                    StoreConfig.StoreItem item = StoreConfig.get().items.stream()
-                            .filter(i -> i.id.equals(sub.itemId)).findFirst().orElse(null);
-
-                    if (item != null && !item.expiryCommands.isEmpty()) {
-                        System.out.println("Subscription expired for " + uuid + " item " + sub.itemId);
-                        for (String cmd : item.expiryCommands) {
-                            processCommand(server, uuid, cmd);
-                        }
-                    }
-                    sub.active = false;
-                    changed = true;
+                if (!Billing.lapsed(sub, now)) {
+                    continue;
+                }
+                sub.active = false;
+                changed = true;
+                boolean replaced = entry.getValue().stream()
+                        .anyMatch(other -> other != sub && other.active && other.itemId.equals(sub.itemId));
+                if (replaced) {
+                    // Cancelled, then subscribed again before the old period ran out: the perks stay.
+                    continue;
+                }
+                System.out.println("Subscription " + sub.paypalSubscriptionId + " expired for " + uuid + " item " + sub.itemId);
+                StoreConfig.StoreItem item = item(sub.itemId);
+                List<String> commands = item != null ? item.expiryCommands : sub.expiryCommands;
+                if (commands == null || commands.isEmpty()) {
+                    System.err.println("Item " + sub.itemId + " has no expiryCommands, so " + uuid + " keeps its perks");
+                    continue;
+                }
+                for (String cmd : commands) {
+                    processCommand(server, uuid, cmd);
                 }
             }
         }
@@ -156,81 +185,48 @@ public class SubscriptionStorage {
         }
     }
 
-    // Call this when a recurring payment is received via Webhook (Deprecated but
-    // kept for safety/logic reuse)
-    // Actually we shouldn't use this if we removed Webhooks, but let's leave it as
-    // is or update it?
-    // The prompt asked to remove Webhooks, and we did. This method is likely unused
-    // now.
-    // But checkRenewals uses logic similar.
-
+    /** Asks PayPal about every subscription that may still change: renewals, cancellations, late payments. */
     public static void checkRenewals(MinecraftServer server) {
-        long now = System.currentTimeMillis();
-
         for (Map.Entry<UUID, List<PlayerSubscription>> entry : subscriptions.entrySet()) {
             UUID uuid = entry.getKey();
             for (PlayerSubscription sub : entry.getValue()) {
-                if (sub.active && sub.paypalSubscriptionId != null) {
-                    PayPalService.getSubscriptionDetails(sub.paypalSubscriptionId).thenAccept(details -> {
-                        server.execute(() -> {
-                            // Sync Status
-                            if ("CANCELLED".equalsIgnoreCase(details.status)
-                                    || "SUSPENDED".equalsIgnoreCase(details.status)
-                                    || "EXPIRED".equalsIgnoreCase(details.status)) {
-                                if (sub.active) {
-                                    System.out.println("Subscription " + sub.paypalSubscriptionId + " is now "
-                                            + details.status + ". Marking inactive.");
-                                    sub.active = false;
-                                    save();
-                                }
-                                return;
-                            }
-
-                            // Check Renewal
-                            if (details.lastPaymentTime != null
-                                    && !details.lastPaymentTime.equals(sub.lastPaymentTime)) {
-                                System.out.println("Detected new payment for subscription " + sub.paypalSubscriptionId);
-                                sub.lastPaymentTime = details.lastPaymentTime;
-
-                                // Grant Rewards
-                                StoreConfig.StoreItem item = StoreConfig.get().items.stream()
-                                        .filter(i -> i.id.equals(sub.itemId)).findFirst().orElse(null);
-
-                                if (item != null) {
-                                    if (!sub.active)
-                                        sub.active = true;
-                                    long base = Math.max(System.currentTimeMillis(), sub.expiryTime);
-                                    sub.expiryTime = calculateExpiry(base, item.interval, item.intervalCount);
-
-                                    for (String cmd : item.commands) {
-                                        processCommand(server, uuid, cmd);
-                                    }
-                                }
-                                save();
-                            }
+                if (!Billing.worthPolling(sub)) {
+                    continue;
+                }
+                PayPalService.getSubscriptionDetails(sub.paypalSubscriptionId)
+                        .thenAccept(details -> server.execute(() -> applyDetails(server, uuid, sub, details)))
+                        .exceptionally(e -> {
+                            System.err.println(
+                                    "Failed to poll subscription " + sub.paypalSubscriptionId + ": " + e.getMessage());
+                            return null;
                         });
-                    }).exceptionally(e -> {
-                        System.err.println(
-                                "Failed to poll subscription " + sub.paypalSubscriptionId + ": " + e.getMessage());
-                        return null;
-                    });
+            }
+        }
+    }
+
+    private static void applyDetails(MinecraftServer server, UUID uuid, PlayerSubscription sub,
+            PayPalService.SubscriptionDetails details) {
+        StoreConfig.StoreItem item = item(sub.itemId);
+        String before = sub.status;
+        String paidBefore = sub.lastPaymentTime;
+        boolean renewed = Billing.update(sub, details.status, details.lastPaymentTime, details.nextBillingTime,
+                item == null ? null : item.interval, item == null ? 1 : item.intervalCount, System.currentTimeMillis());
+        if (renewed) {
+            System.out.println("Renewal paid for subscription " + sub.paypalSubscriptionId);
+            if (item != null) {
+                for (String cmd : item.commands) {
+                    processCommand(server, uuid, cmd);
                 }
             }
+        }
+        if (renewed || !Objects.equals(before, sub.status) || !Objects.equals(paidBefore, sub.lastPaymentTime)) {
+            save();
         }
     }
 
     private static class StorageData {
         public Map<UUID, List<PlayerSubscription>> subscriptions = new HashMap<>();
         public Map<UUID, List<String>> pendingCommands = new HashMap<>();
-    }
-
-    public static class PlayerSubscription {
-        public String itemId;
-        public long startTime;
-        public long expiryTime;
-        public String paypalSubscriptionId;
-        public boolean active;
-        public String lastPaymentTime;
-        public String username;
+        public Map<String, PendingSubscription> pendingSubscriptions = new HashMap<>();
     }
 }

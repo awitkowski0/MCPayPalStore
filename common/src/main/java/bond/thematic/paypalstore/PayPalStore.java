@@ -14,6 +14,8 @@ public class PayPalStore {
   public static final String MOD_ID = "paypalstore";
   public static final Supplier<RegistrarManager> REGISTRIES = Suppliers.memoize(() -> RegistrarManager.get(MOD_ID));
 
+  private static long lastRenewalCheck;
+
   public static void init() {
     StoreConfig.load();
     SubscriptionStorage.load();
@@ -24,15 +26,16 @@ public class PayPalStore {
       if (ticks % 1200 == 0) {
         SubscriptionStorage.checkExpiry(server);
       }
-      // Poll PayPal for renewals every 6 hours (432000 ticks)
-      // 20 ticks * 60 seconds * 60 minutes * 6 = 432000
-      if (ticks % 432000 == 0) {
-        System.out.println("Polling PayPal for subscription renewals...");
+      // By the clock, not by ticks: a restart or a slow server must not put renewals off.
+      if (ticks % 1200 == 600 && System.currentTimeMillis() - lastRenewalCheck > 60 * 60 * 1000) {
+        lastRenewalCheck = System.currentTimeMillis();
         SubscriptionStorage.checkRenewals(server);
       }
     });
 
     LifecycleEvent.SERVER_STARTED.register(server -> {
+      lastRenewalCheck = 0;
+      SubscriptionManager.resumePending(server);
 
       // Generate Documentation
       try {

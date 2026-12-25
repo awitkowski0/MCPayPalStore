@@ -1,5 +1,7 @@
 package bond.thematic.paypalstore;
 
+import bond.thematic.paypalstore.billing.Billing;
+import bond.thematic.paypalstore.billing.PendingSubscription;
 import bond.thematic.paypalstore.config.StoreConfig;
 import bond.thematic.paypalstore.paypal.PayPalService;
 import bond.thematic.paypalstore.storage.SubscriptionStorage;
@@ -10,149 +12,146 @@ import net.minecraft.network.chat.Style;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.MinecraftServer;
 
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 public class SubscriptionManager {
 
-    // SubscriptionID -> PlayerUUID
-    private static final java.util.Map<String, String> pendingSubscriptions = new java.util.concurrent.ConcurrentHashMap<>();
-    private static final java.util.concurrent.ScheduledExecutorService scheduler = java.util.concurrent.Executors
-            .newSingleThreadScheduledExecutor();
+    private static final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "PayPal subscription checks");
+        thread.setDaemon(true); // must not keep a stopped server running
+        return thread;
+    });
 
     public static void initiateSubscription(ServerPlayer player, StoreConfig.StoreItem item) {
+        if (SubscriptionStorage.isSubscribed(player.getUUID(), item.id)) {
+            player.sendSystemMessage(Component.literal("You already have this subscription. You can manage it on PayPal.")
+                    .withStyle(ChatFormatting.YELLOW));
+            return;
+        }
         player.sendSystemMessage(
                 Component.literal("Processing subscription details...").withStyle(ChatFormatting.GRAY));
 
+        MinecraftServer server = player.getServer();
         ensureProduct(item)
                 .thenCompose(productId -> ensurePlan(item, productId))
                 .thenCompose(planId -> PayPalService.createSubscription(item, planId, player.getStringUUID()))
-                .thenAccept(response -> {
-                    String url = response.approveLink;
-                    if (url == null) {
-                        player.sendSystemMessage(Component.literal("Error: No approval link returned from PayPal.")
-                                .withStyle(ChatFormatting.RED));
-                        return;
-                    }
-                    Component link = Component.literal(" [CLICK TO SUBSCRIBE] ")
-                            .setStyle(Style.EMPTY
-                                    .withColor(ChatFormatting.GOLD)
-                                    .withBold(true)
-                                    .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, url)));
-
-                    player.sendSystemMessage(Component.literal("Subscription created! Click to approve:")
-                            .withStyle(ChatFormatting.GREEN).append(link));
-                    player.sendSystemMessage(
-                            Component.literal("After approving, you may need to wait a moment for activation.")
-                                    .withStyle(ChatFormatting.GRAY));
-
-                    // Start Polling
-                    pendingSubscriptions.put(response.id, player.getStringUUID());
-                    schedulePoll(response.id, player.getServer(), player.getUUID(), 0);
-
-                }).exceptionally(e -> {
-                    player.sendSystemMessage(Component.literal("Error creating subscription: " + e.getMessage())
+                .thenAccept(response -> server.execute(() -> sendLink(server, player, item, response)))
+                .exceptionally(e -> {
+                    // PayPal's answer is for the console; the player cannot act on it.
+                    System.err.println("Could not create a subscription to " + item.id + " for " + player.getStringUUID()
+                            + ": " + e.getMessage());
+                    player.sendSystemMessage(Component
+                            .literal("PayPal could not start the subscription. You were not charged. Please tell the staff.")
                             .withStyle(ChatFormatting.RED));
-                    e.printStackTrace();
                     return null;
                 });
     }
 
-    private static void schedulePoll(String subscriptionId, MinecraftServer server,
-            java.util.UUID playerUUID, int attempts) {
-        if (!pendingSubscriptions.containsKey(subscriptionId)) {
-            return;
-        }
+    private static void sendLink(MinecraftServer server, ServerPlayer player, StoreConfig.StoreItem item,
+            PayPalService.OrderResponse response) {
+        SubscriptionStorage.addPending(response.id,
+                new PendingSubscription(player.getStringUUID(), item.id, System.currentTimeMillis()));
+        schedulePoll(response.id, server, 5);
 
-        if (attempts > 300) { // 25 minutes timeout
-            pendingSubscriptions.remove(subscriptionId);
-            return;
-        }
+        Component link = Component.literal(" [CLICK TO SUBSCRIBE] ")
+                .setStyle(Style.EMPTY
+                        .withColor(ChatFormatting.GOLD)
+                        .withBold(true)
+                        .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, response.approveLink)));
+        player.sendSystemMessage(Component.literal("Subscription created! Click to approve:")
+                .withStyle(ChatFormatting.GREEN).append(link));
+        player.sendSystemMessage(Component.literal("After approving, you may need to wait a moment for activation.")
+                .withStyle(ChatFormatting.GRAY));
+    }
 
+    /** Picks up the links that were still open when the server stopped. */
+    public static void resumePending(MinecraftServer server) {
+        for (String subscriptionId : SubscriptionStorage.pendingIds()) {
+            schedulePoll(subscriptionId, server, 5);
+        }
+    }
+
+    private static void schedulePoll(String subscriptionId, MinecraftServer server, long seconds) {
         scheduler.schedule(() -> {
-            PayPalService.getSubscriptionDetails(subscriptionId).thenAccept(details -> {
-                if ("ACTIVE".equalsIgnoreCase(details.status)) {
-                    server.execute(() -> {
-                        String customId = pendingSubscriptions.remove(subscriptionId);
-                        if (customId != null) {
-                            onSubscriptionActivated(server, subscriptionId, customId, details.planId);
-
-                            // Notify player
-                            ServerPlayer player = server.getPlayerList().getPlayer(playerUUID);
-                            if (player != null) {
-                                player.sendSystemMessage(
-                                        Component.literal("Subscription Activated!").withStyle(ChatFormatting.GREEN));
-                            }
-                        }
-                    });
+            PendingSubscription pending = SubscriptionStorage.pending(subscriptionId);
+            if (pending == null || !server.isRunning()) {
+                return;
+            }
+            PayPalService.getSubscriptionDetails(subscriptionId).whenComplete((details, error) -> {
+                long now = System.currentTimeMillis();
+                if (error == null && "ACTIVE".equalsIgnoreCase(details.status)) {
+                    server.execute(() -> activate(server, subscriptionId, details));
+                } else if (error == null && pending.abandoned(details.status, now)) {
+                    server.execute(() -> SubscriptionStorage.removePending(subscriptionId));
                 } else {
-                    // Continue polling
-                    schedulePoll(subscriptionId, server, playerUUID, attempts + 1);
+                    schedulePoll(subscriptionId, server, pending.secondsToNextCheck(now));
                 }
-            }).exceptionally(e -> {
-                // Keep polling on error
-                schedulePoll(subscriptionId, server, playerUUID, attempts + 1);
-                return null;
             });
-        }, 5, java.util.concurrent.TimeUnit.SECONDS);
+        }, seconds, TimeUnit.SECONDS);
     }
 
     private static CompletableFuture<String> ensureProduct(StoreConfig.StoreItem item) {
-        if (item.cachedProductId != null && !item.cachedProductId.isEmpty()) {
+        String mode = StoreConfig.get().sandbox ? "sandbox" : "live";
+        if (item.cachedProductId != null && !item.cachedProductId.isEmpty() && mode.equals(item.cachedProductMode)) {
             return CompletableFuture.completedFuture(item.cachedProductId);
         }
         return PayPalService.createProduct(item).thenApply(id -> {
             item.cachedProductId = id;
+            item.cachedProductMode = mode;
             StoreConfig.save(); // Cache it
             return id;
         });
     }
 
     private static CompletableFuture<String> ensurePlan(StoreConfig.StoreItem item, String productId) {
-        if (item.cachedPlanId != null && !item.cachedPlanId.isEmpty()) {
+        String key = productId + "|" + Billing.planKey(StoreConfig.get().sandbox, item.price, item.currency, item.interval,
+                item.intervalCount);
+        if (item.cachedPlanId != null && !item.cachedPlanId.isEmpty() && key.equals(item.cachedPlanKey)) {
             return CompletableFuture.completedFuture(item.cachedPlanId);
         }
         return PayPalService.createPlan(item, productId).thenApply(id -> {
             item.cachedPlanId = id;
+            item.cachedPlanKey = key;
             StoreConfig.save(); // Cache it
             return id;
         });
     }
 
-    public static void onSubscriptionActivated(MinecraftServer server, String subscriptionId, String customId,
-            String planId) {
-        // Find item by planId
+    private static void activate(MinecraftServer server, String subscriptionId,
+            PayPalService.SubscriptionDetails details) {
+        PendingSubscription pending = SubscriptionStorage.pending(subscriptionId);
+        if (pending == null) {
+            return; // already done
+        }
         StoreConfig.StoreItem item = StoreConfig.get().items.stream()
-                .filter(i -> planId.equals(i.cachedPlanId))
+                .filter(i -> i.id.equals(pending.itemId))
                 .findFirst()
                 .orElse(null);
-
         if (item == null) {
-            System.err.println(
-                    "Activated subscription " + subscriptionId + " but could not find local item for plan " + planId);
+            // Paid for, so it is kept: putting the item back delivers it.
+            System.err.println("Subscription " + subscriptionId + " is paid, but the store has no item " + pending.itemId
+                    + "; put it back to deliver it");
+            schedulePoll(subscriptionId, server, 600);
             return;
         }
 
-        try {
-            java.util.UUID uuid = java.util.UUID.fromString(customId);
+        UUID uuid = UUID.fromString(pending.playerUuid);
+        ServerPlayer player = server.getPlayerList().getPlayer(uuid);
+        String name = player != null ? player.getGameProfile().getName()
+                : server.getProfileCache().get(uuid).map(p -> p.getName()).orElse(uuid.toString());
 
-            // Try to resolve username
-            ServerPlayer player = server.getPlayerList().getPlayer(uuid);
-            String name = (player != null) ? player.getGameProfile().getName() : uuid.toString();
-            if (player == null) {
-                // Try cache if offline
-                name = server.getProfileCache().get(uuid).map(p -> p.getName()).orElse(uuid.toString());
-            }
-
-            SubscriptionStorage.addSubscription(uuid, name, item, subscriptionId);
-            System.out.println("Activating subscription for " + uuid + " (" + name + ") item " + item.id);
-
-            // Execute commands (will queue if offline)
-            for (String cmd : item.commands) {
-                SubscriptionStorage.processCommand(server, uuid, cmd);
-            }
-
-        } catch (IllegalArgumentException e) {
-            System.err.println("Invalid UUID in customId for subscription: " + customId);
+        SubscriptionStorage.addSubscription(uuid, name, item, subscriptionId, details);
+        SubscriptionStorage.removePending(subscriptionId);
+        System.out.println("Activating subscription for " + uuid + " (" + name + ") item " + item.id);
+        for (String cmd : item.commands) {
+            SubscriptionStorage.processCommand(server, uuid, cmd); // queued when offline
+        }
+        if (player != null) {
+            player.sendSystemMessage(Component.literal("Subscription Activated!").withStyle(ChatFormatting.GREEN));
         }
     }
 }
