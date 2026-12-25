@@ -5,7 +5,7 @@ import bond.thematic.paypalstore.sale.Price;
 import bond.thematic.paypalstore.sale.Sale;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import dev.architectury.platform.Platform;
+import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.FileReader;
 import java.io.FileWriter;
@@ -20,7 +20,7 @@ public class StoreConfig {
     private static ConfigData instance;
 
     private static Path path() {
-        return Platform.getConfigFolder().resolve("paypal_store.json");
+        return FabricLoader.getInstance().getConfigDir().resolve("paypal_store.json");
     }
 
     /** Uses {@code data} without reading or writing the file; for tests. */

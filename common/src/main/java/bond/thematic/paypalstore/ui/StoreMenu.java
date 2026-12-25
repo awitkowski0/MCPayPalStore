@@ -50,25 +50,26 @@ public class StoreMenu extends ChestMenu {
             return;
 
         net.minecraft.world.item.ItemStack stack = slot.getItem();
-        if (!stack.hasTag())
+        net.minecraft.nbt.CompoundTag data = Stacks.data(stack);
+        if (data.isEmpty())
             return;
 
-        if (stack.getTag().contains("nav_action") && player instanceof ServerPlayer serverPlayer) {
-            String action = stack.getTag().getString("nav_action");
+        if (data.contains("nav_action") && player instanceof ServerPlayer serverPlayer) {
+            String action = data.getString("nav_action");
             if (ShopGui.NAV_ADMIN_SHOP.equals(action)) {
                 serverPlayer.closeContainer();
                 serverPlayer.getServer().getCommands().performPrefixedCommand(
                         serverPlayer.createCommandSourceStack(), "shop");
             } else if (ShopGui.NAV_PAGE.equals(action)) {
-                ShopGui.open(serverPlayer, stack.getTag().getInt("nav_page"));
+                ShopGui.open(serverPlayer, data.getInt("nav_page"));
             }
             return;
         }
 
-        if (!stack.getTag().contains("store_item_id"))
+        if (!data.contains("store_item_id"))
             return;
 
-        String itemId = stack.getTag().getString("store_item_id");
+        String itemId = data.getString("store_item_id");
 
         StoreConfig.StoreItem item = StoreConfig.get().items.stream()
                 .filter(i -> i.id.equals(itemId))

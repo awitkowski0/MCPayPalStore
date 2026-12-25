@@ -7,7 +7,7 @@ import bond.thematic.paypalstore.config.StoreConfig;
 import bond.thematic.paypalstore.paypal.PayPalService;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import dev.architectury.platform.Platform;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -22,7 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public class SubscriptionStorage {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final Path DATA_PATH = Platform.getConfigFolder().resolve("subscription_data.json");
+    private static final Path DATA_PATH = FabricLoader.getInstance().getConfigDir().resolve("subscription_data.json");
     // Map<PlayerUUID, List<Subscription>>
     private static Map<UUID, List<PlayerSubscription>> subscriptions = new ConcurrentHashMap<>();
 

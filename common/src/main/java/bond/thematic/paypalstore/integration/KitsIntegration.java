@@ -1,6 +1,9 @@
 package bond.thematic.paypalstore.integration;
 
-import dev.architectury.platform.Platform;
+import bond.thematic.paypalstore.ui.Stacks;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.Collections;
@@ -21,20 +24,20 @@ public class KitsIntegration {
     }
 
     public static boolean isLoaded() {
-        return Platform.isModLoaded("kits");
+        return FabricLoader.getInstance().isModLoaded("kits");
     }
 
-    public static KitDetails getKitDetails(String kitId) {
+    public static KitDetails getKitDetails(HolderLookup.Provider registries, String kitId) {
         try {
-            java.nio.file.Path kitPath = dev.architectury.platform.Platform.getConfigFolder()
+            java.nio.file.Path kitPath = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir()
                     .resolve("kits/" + kitId + ".nbt");
 
             if (java.nio.file.Files.exists(kitPath)) {
                 net.minecraft.nbt.CompoundTag tag;
                 try {
-                    tag = net.minecraft.nbt.NbtIo.readCompressed(kitPath.toFile());
+                    tag = net.minecraft.nbt.NbtIo.readCompressed(kitPath, NbtAccounter.unlimitedHeap());
                 } catch (java.util.zip.ZipException | java.io.UTFDataFormatException e) {
-                    tag = net.minecraft.nbt.NbtIo.read(kitPath.toFile());
+                    tag = net.minecraft.nbt.NbtIo.read(kitPath);
                 }
 
                 long cooldown = 0;
@@ -48,7 +51,7 @@ public class KitsIntegration {
 
                     for (int i = 0; i < inventoryTag.size(); i++) {
                         net.minecraft.nbt.CompoundTag itemTag = inventoryTag.getCompound(i);
-                        items.add(ItemStack.of(itemTag));
+                        items.add(Stacks.decode(registries, itemTag));
                     }
                     return new KitDetails(kitId, cooldown, items);
                 }
@@ -59,29 +62,29 @@ public class KitsIntegration {
         return new KitDetails(kitId, 0, Collections.emptyList());
     }
 
-    public static List<ItemStack> getKitItems(String kitId) {
-        return getKitDetails(kitId).items;
+    public static List<ItemStack> getKitItems(HolderLookup.Provider registries, String kitId) {
+        return getKitDetails(registries, kitId).items;
     }
 
-    public static List<KitDetails> getAllKitDetails(List<String> kitIds) {
+    public static List<KitDetails> getAllKitDetails(HolderLookup.Provider registries, List<String> kitIds) {
         if (kitIds == null || kitIds.isEmpty()) {
             return Collections.emptyList();
         }
         List<KitDetails> details = new java.util.ArrayList<>();
         for (String kitId : kitIds) {
-            details.add(getKitDetails(kitId));
+            details.add(getKitDetails(registries, kitId));
         }
         return details;
     }
 
-    public static List<ItemStack> getAllKitItems(List<String> kitIds) {
+    public static List<ItemStack> getAllKitItems(HolderLookup.Provider registries, List<String> kitIds) {
         if (kitIds == null || kitIds.isEmpty()) {
             return Collections.emptyList();
         }
 
         List<ItemStack> allItems = new java.util.ArrayList<>();
         for (String kitId : kitIds) {
-            allItems.addAll(getKitItems(kitId));
+            allItems.addAll(getKitItems(registries, kitId));
         }
         return allItems;
     }

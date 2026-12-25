@@ -4,6 +4,7 @@ import bond.thematic.paypalstore.billing.Billing;
 import bond.thematic.paypalstore.config.StoreConfig;
 import bond.thematic.paypalstore.sale.Price;
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.TagParser;
@@ -58,7 +59,7 @@ public class PreviewMenu extends ChestMenu {
      * to contain only the first few - the buyer had no way to tell the list had been cut short.
      */
     public static void open(ServerPlayer player, StoreConfig.StoreItem item, int page) {
-        java.util.List<ItemStack> content = buildContent(item);
+        java.util.List<ItemStack> content = buildContent(player.registryAccess(), item);
         int totalPages = Math.max(1, (content.size() + CONTENT_SLOTS - 1) / CONTENT_SLOTS);
         int currentPage = Math.max(0, Math.min(page, totalPages - 1));
 
@@ -76,14 +77,14 @@ public class PreviewMenu extends ChestMenu {
         }
         if (totalPages > 1) {
             ItemStack indicator = new ItemStack(Items.BOOK);
-            indicator.setHoverName(Component.literal("Page " + (currentPage + 1) + " of " + totalPages)
+            Stacks.name(indicator, Component.literal("Page " + (currentPage + 1) + " of " + totalPages)
                     .withStyle(ChatFormatting.WHITE));
             inventory.setItem(SLOT_PAGE, indicator);
         }
 
         if (item.expiry != null && !item.expiry.isEmpty()) {
             ItemStack info = new ItemStack(Items.CLOCK);
-            info.setHoverName(Component.literal("Expiry: " + item.expiry).withStyle(ChatFormatting.GOLD));
+            Stacks.name(info, Component.literal("Expiry: " + item.expiry).withStyle(ChatFormatting.GOLD));
             inventory.setItem(SLOT_EXPIRY, info);
         }
 
@@ -100,25 +101,22 @@ public class PreviewMenu extends ChestMenu {
                     .replace("&", "\u00a7");
         }
         if (buyStr != null && !buyStr.isEmpty()) {
-            buy.setHoverName(Component.literal(buyStr).withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD));
+            Stacks.name(buy, Component.literal(buyStr).withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD));
         } else {
-            buy.setHoverName(Component.empty());
+            Stacks.name(buy, Component.empty());
         }
         if (price.onSale()) {
-            net.minecraft.nbt.ListTag lore = new net.minecraft.nbt.ListTag();
-            for (String line : java.util.List.of(ShopGui.priceLine(item, price), ShopGui.saleEndsLine(price))) {
-                lore.add(net.minecraft.nbt.StringTag.valueOf(Component.Serializer.toJson(Component.literal(line))));
-            }
-            buy.getOrCreateTagElement("display").put("Lore", lore);
+            Stacks.lore(buy, java.util.List.of(Component.literal(ShopGui.priceLine(item, price)),
+                    Component.literal(ShopGui.saleEndsLine(price))));
         }
         inventory.setItem(SLOT_BUY, buy);
 
         ItemStack back = new ItemStack(Items.ARROW);
         String backStr = StoreConfig.get().messages.backToShopButton.replace("&", "\u00a7");
         if (!backStr.isEmpty()) {
-            back.setHoverName(Component.literal(backStr).withStyle(ChatFormatting.RED));
+            Stacks.name(back, Component.literal(backStr).withStyle(ChatFormatting.RED));
         } else {
-            back.setHoverName(Component.empty());
+            Stacks.name(back, Component.empty());
         }
         inventory.setItem(SLOT_BACK, back);
 
@@ -138,12 +136,12 @@ public class PreviewMenu extends ChestMenu {
      * Each kit starts on a fresh row so its header sits directly above its own items; because a page
      * is exactly five rows, that alignment survives page boundaries.
      */
-    private static java.util.List<ItemStack> buildContent(StoreConfig.StoreItem item) {
+    private static java.util.List<ItemStack> buildContent(HolderLookup.Provider registries, StoreConfig.StoreItem item) {
         java.util.List<ItemStack> content = new java.util.ArrayList<>();
 
         if (!item.previewItems.isEmpty()) {
             for (String itemStr : item.previewItems) {
-                content.add(parseStack(itemStr));
+                content.add(parseStack(registries, itemStr));
             }
             return content;
         }
@@ -160,7 +158,7 @@ public class PreviewMenu extends ChestMenu {
         }
 
         java.util.List<bond.thematic.paypalstore.integration.KitsIntegration.KitDetails> allDetails =
-                bond.thematic.paypalstore.integration.KitsIntegration.getAllKitDetails(kitsToUse);
+                bond.thematic.paypalstore.integration.KitsIntegration.getAllKitDetails(registries, kitsToUse);
 
         for (bond.thematic.paypalstore.integration.KitsIntegration.KitDetails details : allDetails) {
             while (content.size() % SLOTS_PER_ROW != 0) {
@@ -168,16 +166,13 @@ public class PreviewMenu extends ChestMenu {
             }
 
             ItemStack header = new ItemStack(Items.PAPER);
-            header.setHoverName(Component.literal("Kit: " + details.id)
+            Stacks.name(header, Component.literal("Kit: " + details.id)
                     .withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD));
-            net.minecraft.nbt.ListTag lore = new net.minecraft.nbt.ListTag();
-            lore.add(net.minecraft.nbt.StringTag.valueOf(Component.Serializer.toJson(
+            Stacks.lore(header, java.util.List.of(
                     Component.literal(details.cooldown > 0
                             ? "Cooldown: " + formatTime(details.cooldown / 1000)
-                            : "No Cooldown").withStyle(ChatFormatting.GRAY))));
-            lore.add(net.minecraft.nbt.StringTag.valueOf(Component.Serializer.toJson(
-                    Component.literal(details.items.size() + " item(s)").withStyle(ChatFormatting.DARK_GRAY))));
-            header.getOrCreateTagElement("display").put("Lore", lore);
+                            : "No Cooldown").withStyle(ChatFormatting.GRAY),
+                    Component.literal(details.items.size() + " item(s)").withStyle(ChatFormatting.DARK_GRAY)));
             content.add(header);
 
             content.addAll(details.items);
@@ -187,20 +182,18 @@ public class PreviewMenu extends ChestMenu {
 
     private static ItemStack filler() {
         ItemStack pane = new ItemStack(Items.GRAY_STAINED_GLASS_PANE);
-        pane.setHoverName(Component.empty());
+        Stacks.name(pane, Component.empty());
         return pane;
     }
 
     private static ItemStack navButton(String name, String subtitle) {
         ItemStack stack = new ItemStack(Items.ARROW);
-        stack.setHoverName(Component.literal(name));
-        net.minecraft.nbt.ListTag lore = new net.minecraft.nbt.ListTag();
-        lore.add(net.minecraft.nbt.StringTag.valueOf(Component.Serializer.toJson(Component.literal(subtitle))));
-        stack.getOrCreateTagElement("display").put("Lore", lore);
+        Stacks.name(stack, Component.literal(name));
+        Stacks.lore(stack, java.util.List.of(Component.literal(subtitle)));
         return stack;
     }
 
-    private static ItemStack parseStack(String itemStr) {
+    private static ItemStack parseStack(HolderLookup.Provider registries, String itemStr) {
         try {
             // Format: id{nbt} count:Amount
             // Basic parsing
@@ -222,18 +215,18 @@ public class PreviewMenu extends ChestMenu {
                 nbt = itemStr.substring(itemStr.indexOf("{"), itemStr.lastIndexOf("}") + 1);
             }
 
-            net.minecraft.world.item.Item item = BuiltInRegistries.ITEM.get(new ResourceLocation(id));
+            net.minecraft.world.item.Item item = BuiltInRegistries.ITEM.get(ResourceLocation.parse(id));
             ItemStack stack = new ItemStack(item, count);
 
             if (nbt != null) {
                 CompoundTag tag = TagParser.parseTag(nbt);
-                stack.setTag(tag);
+                stack = Stacks.fromLegacyTag(registries, item, count, tag);
             }
             return stack;
         } catch (Exception e) {
             e.printStackTrace();
             ItemStack error = new ItemStack(Items.BARRIER);
-            error.setHoverName(Component.literal("Error parsing: " + itemStr).withStyle(ChatFormatting.RED));
+            Stacks.name(error, Component.literal("Error parsing: " + itemStr).withStyle(ChatFormatting.RED));
             return error;
         }
     }

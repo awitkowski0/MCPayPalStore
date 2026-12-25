@@ -4,15 +4,19 @@ import bond.thematic.paypalstore.config.StoreConfig;
 import bond.thematic.paypalstore.commands.StoreCommands;
 
 import bond.thematic.paypalstore.storage.SubscriptionStorage;
-import com.google.common.base.Suppliers;
-import dev.architectury.registry.registries.RegistrarManager;
-import dev.architectury.event.events.common.LifecycleEvent;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.minecraft.server.level.ServerPlayer;
 
-import java.util.function.Supplier;
+import java.util.ArrayDeque;
+import java.util.Queue;
+import java.util.UUID;
 
 public class PayPalStore {
   public static final String MOD_ID = "paypalstore";
-  public static final Supplier<RegistrarManager> REGISTRIES = Suppliers.memoize(() -> RegistrarManager.get(MOD_ID));
+  /** Players who joined since the last tick. JOIN fires before the player list has them, too early for commands naming them. */
+  private static final Queue<UUID> JOINED = new ArrayDeque<>();
 
   private static long lastRenewalCheck;
 
@@ -21,7 +25,14 @@ public class PayPalStore {
     SubscriptionStorage.load();
     StoreCommands.register();
 
-    dev.architectury.event.events.common.TickEvent.SERVER_POST.register(server -> {
+    ServerTickEvents.END_SERVER_TICK.register(server -> {
+      for (UUID id; (id = JOINED.poll()) != null; ) {
+        ServerPlayer player = server.getPlayerList().getPlayer(id);
+        if (player != null) {
+          SubscriptionStorage.executePendingCommands(player);
+        }
+      }
+
       long ticks = server.getTickCount();
       if (ticks % 1200 == 0) {
         SubscriptionStorage.checkExpiry(server);
@@ -33,13 +44,13 @@ public class PayPalStore {
       }
     });
 
-    LifecycleEvent.SERVER_STARTED.register(server -> {
+    ServerLifecycleEvents.SERVER_STARTED.register(server -> {
       lastRenewalCheck = 0;
       SubscriptionManager.resumePending(server);
 
       // Generate Documentation
       try {
-        java.nio.file.Path docPath = dev.architectury.platform.Platform.getConfigFolder()
+        java.nio.file.Path docPath = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir()
             .resolve("PAYPAL_STORE_README.md");
         if (!java.nio.file.Files.exists(docPath)) {
           java.nio.file.Files.writeString(docPath,
@@ -162,11 +173,7 @@ public class PayPalStore {
       }
     });
 
-    dev.architectury.event.events.common.PlayerEvent.PLAYER_JOIN.register(player ->
-
-    {
-      SubscriptionStorage.executePendingCommands(player);
-    });
+    ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> JOINED.add(handler.player.getUUID()));
 
   }
 }

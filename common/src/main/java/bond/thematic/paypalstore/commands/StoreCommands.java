@@ -7,7 +7,7 @@ import net.minecraft.server.level.ServerPlayer;
 
 public class StoreCommands {
         public static void register() {
-                dev.architectury.event.events.common.CommandRegistrationEvent.EVENT
+                net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback.EVENT
                                 .register((dispatcher, registry, selection) -> {
                                         dispatcher.register(Commands.literal("buy")
                                                         .executes(context -> {
