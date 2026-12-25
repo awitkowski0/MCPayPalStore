@@ -66,17 +66,17 @@ public class ShopGui {
         }
         if (totalPages > 1) {
             ItemStack indicator = new ItemStack(net.minecraft.world.item.Items.BOOK);
-            indicator.setHoverName(Component.literal("§fPage " + (currentPage + 1) + " of " + totalPages));
+            Stacks.name(indicator, Component.literal("§fPage " + (currentPage + 1) + " of " + totalPages));
             setLore(indicator, List.of(Component.literal("§7" + visible.size() + " item(s) available")));
             inventory.setItem(SLOT_PAGE, indicator);
         }
 
         ItemStack adminShopStack = new ItemStack(net.minecraft.world.item.Items.CHEST);
-        adminShopStack.setHoverName(Component.literal("§bAdmin Shop"));
+        Stacks.name(adminShopStack, Component.literal("§bAdmin Shop"));
         setLore(adminShopStack, List.of(
                 Component.literal("§7Looking for the server's admin shop?"),
                 Component.literal("§eClick to open /shop")));
-        adminShopStack.getOrCreateTag().putString("nav_action", NAV_ADMIN_SHOP);
+        Stacks.edit(adminShopStack, data -> data.putString("nav_action", NAV_ADMIN_SHOP));
         inventory.setItem(SLOT_ADMIN_SHOP, adminShopStack);
 
         String title = "PayPal Store";
@@ -107,15 +107,16 @@ public class ShopGui {
     }
 
     private static ItemStack buildListing(StoreConfig.StoreItem item) {
-        net.minecraft.world.item.Item mcItem = BuiltInRegistries.ITEM.get(new ResourceLocation(
+        net.minecraft.world.item.Item mcItem = BuiltInRegistries.ITEM.get(ResourceLocation.parse(
                 item.itemIcon != null && !item.itemIcon.isEmpty() ? item.itemIcon : "minecraft:emerald"));
         ItemStack stack = new ItemStack(mcItem);
 
         if (item.customModelData > 0) {
-            stack.getOrCreateTag().putInt("CustomModelData", item.customModelData);
+            stack.set(net.minecraft.core.component.DataComponents.CUSTOM_MODEL_DATA,
+                    new net.minecraft.world.item.component.CustomModelData(item.customModelData));
         }
-        stack.getOrCreateTag().putString("store_item_id", item.id);
-        stack.setHoverName(Component.literal(item.name.replace("&", "§")));
+        Stacks.edit(stack, data -> data.putString("store_item_id", item.id));
+        Stacks.name(stack, Component.literal(item.name.replace("&", "§")));
 
         List<Component> lore = new ArrayList<>();
         for (String line : item.description) {
@@ -157,18 +158,16 @@ public class ShopGui {
 
     private static ItemStack navButton(String name, String subtitle, int targetPage) {
         ItemStack stack = new ItemStack(net.minecraft.world.item.Items.ARROW);
-        stack.setHoverName(Component.literal(name));
+        Stacks.name(stack, Component.literal(name));
         setLore(stack, List.of(Component.literal(subtitle)));
-        stack.getOrCreateTag().putString("nav_action", NAV_PAGE);
-        stack.getOrCreateTag().putInt("nav_page", targetPage);
+        Stacks.edit(stack, data -> {
+            data.putString("nav_action", NAV_PAGE);
+            data.putInt("nav_page", targetPage);
+        });
         return stack;
     }
 
     private static void setLore(ItemStack stack, List<Component> lore) {
-        net.minecraft.nbt.ListTag loreTag = new net.minecraft.nbt.ListTag();
-        for (Component c : lore) {
-            loreTag.add(net.minecraft.nbt.StringTag.valueOf(Component.Serializer.toJson(c)));
-        }
-        stack.getOrCreateTagElement("display").put("Lore", loreTag);
+        Stacks.lore(stack, lore);
     }
 }

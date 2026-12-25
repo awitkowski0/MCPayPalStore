@@ -27,7 +27,19 @@ public class PayPalService {
         return StoreConfig.get().sandbox ? "https://api-m.sandbox.paypal.com" : "https://api-m.paypal.com";
     }
 
+    /** Without real credentials nothing is ever sent: every request asks for a token first. */
+    private static boolean isConfigured() {
+        return isSet(StoreConfig.get().clientId) && isSet(StoreConfig.get().clientSecret);
+    }
+
+    private static boolean isSet(String credential) {
+        return credential != null && !credential.isBlank() && !credential.equals("REDACTED") && !credential.startsWith("YOUR_");
+    }
+
     private static synchronized CompletableFuture<String> getAccessToken() {
+        if (!isConfigured()) {
+            return CompletableFuture.failedFuture(new IllegalStateException("PayPal is not set up on this server"));
+        }
         if (accessToken != null && System.currentTimeMillis() < tokenExpiry) {
             return CompletableFuture.completedFuture(accessToken);
         }

@@ -11,7 +11,6 @@
     "homepage": ""
   },
   "license": "MIT",
-  "icon": "assets/paypalstore/icon.png",
   "environment": "*",
   "entrypoints": {
     "main": [
@@ -21,17 +20,10 @@
       "bond.thematic.paypalstore.fabric.client.PayPalStoreFabricClient"
     ]
   },
-  "mixins": [
-    "paypalstore.mixins.json"
-  ],
   "depends": {
     "fabricloader": ">=0.16.4",
-    "minecraft": "~1.20.1",
-    "java": ">=17",
-    "architectury": ">=9.2.14",
+    "minecraft": "1.21.1",
+    "java": ">=21",
     "fabric-api": "*"
-  },
-  "suggests": {
-    "another-mod": "*"
   }
 }

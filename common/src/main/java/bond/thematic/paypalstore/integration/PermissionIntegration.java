@@ -9,7 +9,7 @@ public class PermissionIntegration {
 
     /**
      * Checks if a player has a specific permission node.
-     * Supports Fabric Permissions API via reflection.
+     * Asks LuckPerms, or without it the Fabric Permissions API via reflection.
      * Fallback: OPs (level 4) always have permission.
      *
      * @param player The player to check
@@ -25,7 +25,12 @@ public class PermissionIntegration {
         if (player.hasPermissions(4))
             return true;
 
-        // Try Fabric Permissions API (which LuckPerms supports)
+        // LuckPerms itself: on NeoForge it does not answer the Fabric Permissions API
+        if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("luckperms")) {
+            return LuckPermsCheck.check(player, node);
+        }
+
+        // Try Fabric Permissions API
         try {
             if (!checkedFabricPermissions) {
                 try {
