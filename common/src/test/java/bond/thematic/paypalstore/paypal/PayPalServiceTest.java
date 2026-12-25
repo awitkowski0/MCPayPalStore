@@ -75,6 +75,21 @@ class PayPalServiceTest {
     }
 
     @Test
+    void anOrderChargesTheSalePrice() {
+        StoreConfig.StoreItem rank = vip();
+        rank.isSubscription = false;
+        StoreConfig.get().sales.add(bond.thematic.paypalstore.sale.Sale.lasting("Sale", 25, System.currentTimeMillis(), 60_000,
+                List.of()));
+        PayPalService.createOrder(rank, StoreConfig.price(rank).amount(), "player").join();
+        assertEquals(15, StoreConfig.price(vip()).amount(), "a subscription's price is set at PayPal");
+        StoreConfig.get().sales.clear();
+        JsonObject unit = received.get("/v2/checkout/orders").getAsJsonArray("purchase_units").get(0).getAsJsonObject();
+        assertEquals("11.25", unit.getAsJsonObject("amount").get("value").getAsString());
+        assertEquals("11.25", unit.getAsJsonObject("amount").getAsJsonObject("breakdown").getAsJsonObject("item_total")
+                .get("value").getAsString());
+    }
+
+    @Test
     void aSubscriptionNeedsALink() {
         replies.put("/v1/billing/subscriptions",
                 "{\"id\":\"I-1\",\"links\":[{\"rel\":\"approve\",\"href\":\"https://pay\"}]}");

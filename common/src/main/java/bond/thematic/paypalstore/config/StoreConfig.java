@@ -1,6 +1,8 @@
 package bond.thematic.paypalstore.config;
 
 import bond.thematic.paypalstore.billing.Billing;
+import bond.thematic.paypalstore.sale.Price;
+import bond.thematic.paypalstore.sale.Sale;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import dev.architectury.platform.Platform;
@@ -59,6 +61,16 @@ public class StoreConfig {
                         }
                     }
                 }
+                if (instance != null) {
+                    if (instance.sales == null)
+                        instance.sales = new ArrayList<>();
+                    instance.sales.removeIf(java.util.Objects::isNull);
+                    for (Sale sale : instance.sales) {
+                        if (sale.problem() != null) {
+                            System.err.println("[PayPalStore] Sale \"" + sale.name + "\" is ignored: " + sale.problem());
+                        }
+                    }
+                }
             } catch (IOException e) {
                 e.printStackTrace();
             }
@@ -84,6 +96,12 @@ public class StoreConfig {
         return instance;
     }
 
+    /** What {@code item} costs now. Subscriptions and fixed payment links have their price set at PayPal, so no sale applies. */
+    public static Price price(StoreItem item) {
+        boolean fixed = item.isSubscription || (item.paymentUrl != null && !item.paymentUrl.isEmpty());
+        return Price.of(item.id, item.price, fixed ? List.of() : instance.sales, System.currentTimeMillis());
+    }
+
     public static class ConfigData {
         public String clientId = "YOUR_CLIENT_ID";
         public String clientSecret = "YOUR_CLIENT_SECRET";
@@ -99,6 +117,7 @@ public class StoreConfig {
         public boolean noWebsiteRedirect = false;
 
         public List<StoreItem> items = new ArrayList<>();
+        public List<Sale> sales = new ArrayList<>();
         public Messages messages = new Messages();
 
         public ConfigData() {
@@ -121,6 +140,8 @@ public class StoreConfig {
         public String paymentSuccess = "&aPayment Successful! Processing rewards...";
         public String paymentFailed = "&cError processing payment: %error%";
         public String priceFormat = "Price: %price% %currency%";
+        public String salePriceFormat = "&6Price: &8&m%regular%&r &a%price% %currency% &e(%percent%% off)";
+        public String saleEnds = "&e%sale% &7ends in &f%time%";
         public String clickToPreview = "Right-Click to Preview";
         public String clickToBuy = "Left-Click to Buy";
         public String buyButton = "Buy for %price% %currency%";

@@ -27,6 +27,7 @@ public class StoreCommands {
                                                                                                 true);
                                                                                 return 1;
                                                                         }))
+                                                        .then(SaleCommands.sale())
                                                         .then(Commands.literal("test")
                                                                         .requires(source -> source.hasPermission(4))
                                                                         .then(Commands.argument("itemId",
