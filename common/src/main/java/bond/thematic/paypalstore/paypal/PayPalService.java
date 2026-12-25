@@ -1,6 +1,7 @@
 package bond.thematic.paypalstore.paypal;
 
 import bond.thematic.paypalstore.config.StoreConfig;
+import bond.thematic.paypalstore.billing.Billing;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 
@@ -19,6 +20,10 @@ public class PayPalService {
     private static long tokenExpiry = 0;
 
     private static String getBaseUrl() {
+        String testServer = System.getProperty("paypalstore.apiBase");
+        if (testServer != null) {
+            return testServer;
+        }
         return StoreConfig.get().sandbox ? "https://api-m.sandbox.paypal.com" : "https://api-m.paypal.com";
     }
 
@@ -60,7 +65,7 @@ public class PayPalService {
             JsonObject purchaseUnit = new JsonObject();
             JsonObject amountJson = new JsonObject();
             amountJson.addProperty("currency_code", item.currency);
-            amountJson.addProperty("value", String.format("%.2f", item.price));
+            amountJson.addProperty("value", Billing.money(item.price));
             purchaseUnit.add("amount", amountJson);
             purchaseUnit.addProperty("custom_id", customId);
 
@@ -87,7 +92,7 @@ public class PayPalService {
 
             JsonObject unitAmount = new JsonObject();
             unitAmount.addProperty("currency_code", item.currency);
-            unitAmount.addProperty("value", String.format("%.2f", item.price));
+            unitAmount.addProperty("value", Billing.money(item.price));
             itemObj.add("unit_amount", unitAmount);
 
             itemsArray.add(itemObj);
@@ -158,6 +163,10 @@ public class PayPalService {
         });
     }
 
+    private static String plain(String text) {
+        return text.replaceAll("[&§][0-9a-fk-or]", "");
+    }
+
     // ============================================
     // SUBSCRIPTION SUPPORT (Billing Plans API)
     // ============================================
@@ -165,8 +174,8 @@ public class PayPalService {
     public static CompletableFuture<String> createProduct(StoreConfig.StoreItem item) {
         return getAccessToken().thenCompose(token -> {
             JsonObject productRequest = new JsonObject();
-            productRequest.addProperty("name", item.name.replaceAll("&[0-9a-fk-or]", ""));
-            productRequest.addProperty("description", "Subscription for " + item.name);
+            productRequest.addProperty("name", plain(item.name));
+            productRequest.addProperty("description", "Subscription for " + plain(item.name));
             productRequest.addProperty("type", "DIGITAL");
             productRequest.addProperty("category", "SOFTWARE");
 
@@ -194,25 +203,23 @@ public class PayPalService {
         return getAccessToken().thenCompose(token -> {
             JsonObject planRequest = new JsonObject();
             planRequest.addProperty("product_id", productId);
-            planRequest.addProperty("name", item.name.replaceAll("&[0-9a-fk-or]", "") + " Plan");
-            planRequest.addProperty("description", "Recurring subscription for " + item.name);
+            planRequest.addProperty("name", plain(item.name) + " Plan");
+            planRequest.addProperty("description", "Recurring subscription for " + plain(item.name));
             planRequest.addProperty("status", "ACTIVE");
 
             JsonObject billingCycle = new JsonObject();
             JsonObject frequency = new JsonObject();
-            frequency.addProperty("interval_unit", item.interval); // DAY, WEEK, MONTH, YEAR
-            frequency.addProperty("interval_count", item.intervalCount); // e.g. 1
+            frequency.addProperty("interval_unit", Billing.interval(item.interval)); // DAY, WEEK, MONTH, YEAR
+            frequency.addProperty("interval_count", Billing.count(item.intervalCount)); // e.g. 1
             billingCycle.add("frequency", frequency);
 
-            JsonObject tenureType = new JsonObject();
-            tenureType.addProperty("tenure_type", "REGULAR"); // Standard recurring
             billingCycle.addProperty("tenure_type", "REGULAR");
             billingCycle.addProperty("sequence", 1);
             billingCycle.addProperty("total_cycles", 0); // 0 = Infinite
 
             JsonObject pricingScheme = new JsonObject();
             JsonObject fixedPrice = new JsonObject();
-            fixedPrice.addProperty("value", String.format("%.2f", item.price));
+            fixedPrice.addProperty("value", Billing.money(item.price));
             fixedPrice.addProperty("currency_code", item.currency);
             pricingScheme.add("fixed_price", fixedPrice);
             billingCycle.add("pricing_scheme", pricingScheme);
@@ -258,8 +265,8 @@ public class PayPalService {
             applicationContext.addProperty("brand_name", StoreConfig.get().brandName);
             applicationContext.addProperty("shipping_preference", "NO_SHIPPING");
             applicationContext.addProperty("user_action", "SUBSCRIBE_NOW");
-            applicationContext.addProperty("return_url", "https://example.com/return"); // Generic
-            applicationContext.addProperty("cancel_url", "https://example.com/cancel");
+            applicationContext.addProperty("return_url", "https://www.paypal.com");
+            applicationContext.addProperty("cancel_url", "https://www.paypal.com");
             subRequest.add("application_context", applicationContext);
 
             HttpRequest request = HttpRequest.newBuilder()
@@ -274,6 +281,9 @@ public class PayPalService {
                     .thenApply(HttpResponse::body)
                     .thenApply(body -> {
                         JsonObject json = gson.fromJson(body, JsonObject.class);
+                        if (json == null || !json.has("id")) {
+                            throw new RuntimeException("Failed to create subscription: " + body);
+                        }
                         String id = json.get("id").getAsString();
                         String approveLink = null;
                         if (json.has("links")) {
@@ -284,6 +294,9 @@ public class PayPalService {
                                     break;
                                 }
                             }
+                        }
+                        if (approveLink == null) {
+                            throw new RuntimeException("No approval link for subscription " + id);
                         }
                         return new OrderResponse(id, approveLink);
                     });
@@ -355,11 +368,18 @@ public class PayPalService {
                     .thenApply(HttpResponse::body)
                     .thenApply(body -> {
                         JsonObject json = gson.fromJson(body, JsonObject.class);
+                        if (json == null || !json.has("status")) {
+                            throw new RuntimeException("No subscription status: " + body);
+                        }
                         String status = json.get("status").getAsString();
                         String lastPaymentTime = null;
+                        String nextBillingTime = null;
 
                         if (json.has("billing_info")) {
                             JsonObject billingInfo = json.getAsJsonObject("billing_info");
+                            if (billingInfo.has("next_billing_time")) {
+                                nextBillingTime = billingInfo.get("next_billing_time").getAsString();
+                            }
                             if (billingInfo.has("last_payment")) {
                                 JsonObject lastPayment = billingInfo.getAsJsonObject("last_payment");
                                 if (lastPayment.has("time")) {
@@ -367,12 +387,7 @@ public class PayPalService {
                                 }
                             }
                         }
-                        String planId = null;
-                        if (json.has("plan_id")) {
-                            planId = json.get("plan_id").getAsString();
-                        }
-                        return new SubscriptionDetails(status, lastPaymentTime, planId);
-
+                        return new SubscriptionDetails(status, lastPaymentTime, nextBillingTime);
                     });
         });
     }
@@ -390,12 +405,12 @@ public class PayPalService {
     public static class SubscriptionDetails {
         public String status; // ACTIVE, CANCELLED, SUSPENDED, EXPIRED
         public String lastPaymentTime; // ISO 8601 string
-        public String planId;
+        public String nextBillingTime; // ISO 8601 string, absent once it ends
 
-        public SubscriptionDetails(String status, String lastPaymentTime, String planId) {
+        public SubscriptionDetails(String status, String lastPaymentTime, String nextBillingTime) {
             this.status = status;
             this.lastPaymentTime = lastPaymentTime;
-            this.planId = planId;
+            this.nextBillingTime = nextBillingTime;
         }
     }
 }

@@ -1,5 +1,6 @@
 package bond.thematic.paypalstore.ui;
 
+import bond.thematic.paypalstore.billing.Billing;
 import bond.thematic.paypalstore.config.StoreConfig;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -85,7 +86,8 @@ public class PreviewMenu extends ChestMenu {
         ItemStack buy = new ItemStack(Items.GREEN_CONCRETE);
         String buyStr;
         if (item.isSubscription) {
-            buyStr = "Subscribe for " + String.format("%.2f", item.price) + " " + item.currency + " / " + item.interval;
+            buyStr = "Subscribe for " + Billing.money(item.price) + " " + item.currency + " / "
+                    + Billing.describe(item.interval, item.intervalCount);
         } else {
             buyStr = StoreConfig.get().messages.buyButton
                     .replace("%price%", String.format("%.2f", item.price))

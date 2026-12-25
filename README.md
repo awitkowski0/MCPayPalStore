@@ -87,6 +87,31 @@ The configuration file is located at `config/paypal_store.json`.
     -   Use `%player%` as a placeholder for the username.
     -   Example: `"lp user %player% parent add vip"` or `"kit give %player% starter"`
 
+### Subscriptions
+Set `"isSubscription": true` on an item to charge for it repeatedly through PayPal.
+-   **interval** / **intervalCount**: how often to charge: `DAY`, `WEEK`, `MONTH` or `YEAR`, every *count* of them. Default: every month.
+-   **commands**: run when the subscription starts and again on every renewal.
+-   **expiryCommands**: run when the paid period ends. Without them a player keeps the perks after they stop paying.
+    -   Example: `"lp user %player% parent remove vip"`
+
+```json
+{
+  "id": "vip_monthly",
+  "name": "&6VIP &7(Monthly)",
+  "price": 5.00,
+  "currency": "USD",
+  "isSubscription": true,
+  "interval": "MONTH",
+  "intervalCount": 1,
+  "commands": ["lp user %player% parent add vip"],
+  "expiryCommands": ["lp user %player% parent remove vip"]
+}
+```
+
+PayPal is asked about every subscription once an hour. A cancelled one keeps its perks to the end of the paid period. A late
+payment gets 3 days before the perks end, and brings them back if it clears after that. Changing the price or interval makes a
+new PayPal plan for new subscribers; existing ones keep paying the old price.
+
 ## Commands
 ### Player
 - `/buy`: Opens the main shop GUI. (Previously `/shop` - renamed to avoid colliding with the server's admin shop, which now lives at `/shop`. Each shop's GUI has a button linking to the other.)

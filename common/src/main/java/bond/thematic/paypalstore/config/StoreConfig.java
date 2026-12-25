@@ -1,5 +1,6 @@
 package bond.thematic.paypalstore.config;
 
+import bond.thematic.paypalstore.billing.Billing;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import dev.architectury.platform.Platform;
@@ -14,12 +15,20 @@ import java.util.List;
 
 public class StoreConfig {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final Path CONFIG_PATH = Platform.getConfigFolder().resolve("paypal_store.json");
     private static ConfigData instance;
 
+    private static Path path() {
+        return Platform.getConfigFolder().resolve("paypal_store.json");
+    }
+
+    /** Uses {@code data} without reading or writing the file; for tests. */
+    public static void use(ConfigData data) {
+        instance = data;
+    }
+
     public static void load() {
-        if (Files.exists(CONFIG_PATH)) {
-            try (FileReader reader = new FileReader(CONFIG_PATH.toFile())) {
+        if (Files.exists(path())) {
+            try (FileReader reader = new FileReader(path().toFile())) {
                 instance = GSON.fromJson(reader, ConfigData.class);
 
                 // Sanity check for null lists (GSON can leave them null if explicit null in
@@ -34,6 +43,16 @@ public class StoreConfig {
                             item.commands = new ArrayList<>();
                         if (item.kits == null)
                             item.kits = new ArrayList<>();
+                        if (item.expiryCommands == null)
+                            item.expiryCommands = new ArrayList<>();
+                        if (item.isSubscription) {
+                            item.interval = Billing.interval(item.interval);
+                            item.intervalCount = Billing.count(item.intervalCount);
+                            if (item.expiryCommands.isEmpty()) {
+                                System.err.println("[PayPalStore] Subscription " + item.id
+                                        + " has no expiryCommands: players keep its perks after they stop paying");
+                            }
+                        }
                         // Migration: If 'kit' is set but 'kits' is empty, add it
                         if (item.kit != null && !item.kit.isEmpty() && item.kits.isEmpty()) {
                             item.kits.add(item.kit);
@@ -54,7 +73,7 @@ public class StoreConfig {
     }
 
     public static void save() {
-        try (FileWriter writer = new FileWriter(CONFIG_PATH.toFile())) {
+        try (FileWriter writer = new FileWriter(path().toFile())) {
             GSON.toJson(instance, writer);
         } catch (IOException e) {
             e.printStackTrace();
@@ -153,6 +172,8 @@ public class StoreConfig {
         // Runtime Cache (Not saved to config usually, but helpful if we save config
         // after creation)
         public String cachedPlanId;
+        public String cachedPlanKey; // the price and period the plan was made for
         public String cachedProductId;
+        public String cachedProductMode; // sandbox or live
     }
 }
