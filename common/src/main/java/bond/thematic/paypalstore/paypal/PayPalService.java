@@ -199,6 +199,27 @@ public class PayPalService {
         });
     }
 
+    private static JsonObject cycle(String tenure, int sequence, int totalCycles, double price, String currency,
+            String interval, int intervalCount) {
+        JsonObject frequency = new JsonObject();
+        frequency.addProperty("interval_unit", Billing.interval(interval));
+        frequency.addProperty("interval_count", Billing.count(intervalCount));
+
+        JsonObject fixedPrice = new JsonObject();
+        fixedPrice.addProperty("value", Billing.money(price));
+        fixedPrice.addProperty("currency_code", currency);
+        JsonObject pricingScheme = new JsonObject();
+        pricingScheme.add("fixed_price", fixedPrice);
+
+        JsonObject cycle = new JsonObject();
+        cycle.add("frequency", frequency);
+        cycle.addProperty("tenure_type", tenure);
+        cycle.addProperty("sequence", sequence);
+        cycle.addProperty("total_cycles", totalCycles);
+        cycle.add("pricing_scheme", pricingScheme);
+        return cycle;
+    }
+
     public static CompletableFuture<String> createPlan(StoreConfig.StoreItem item, String productId) {
         return getAccessToken().thenCompose(token -> {
             JsonObject planRequest = new JsonObject();
@@ -207,25 +228,13 @@ public class PayPalService {
             planRequest.addProperty("description", "Recurring subscription for " + plain(item.name));
             planRequest.addProperty("status", "ACTIVE");
 
-            JsonObject billingCycle = new JsonObject();
-            JsonObject frequency = new JsonObject();
-            frequency.addProperty("interval_unit", Billing.interval(item.interval)); // DAY, WEEK, MONTH, YEAR
-            frequency.addProperty("interval_count", Billing.count(item.intervalCount)); // e.g. 1
-            billingCycle.add("frequency", frequency);
-
-            billingCycle.addProperty("tenure_type", "REGULAR");
-            billingCycle.addProperty("sequence", 1);
-            billingCycle.addProperty("total_cycles", 0); // 0 = Infinite
-
-            JsonObject pricingScheme = new JsonObject();
-            JsonObject fixedPrice = new JsonObject();
-            fixedPrice.addProperty("value", Billing.money(item.price));
-            fixedPrice.addProperty("currency_code", item.currency);
-            pricingScheme.add("fixed_price", fixedPrice);
-            billingCycle.add("pricing_scheme", pricingScheme);
-
             com.google.gson.JsonArray cycles = new com.google.gson.JsonArray();
-            cycles.add(billingCycle);
+            if (item.intro != null) {
+                // PayPal calls a first period with its own price a trial, also when it is paid.
+                cycles.add(cycle("TRIAL", 1, 1, item.intro.price, item.currency, item.intro.interval, item.intro.intervalCount));
+            }
+            // 0 cycles: until it is cancelled.
+            cycles.add(cycle("REGULAR", cycles.size() + 1, 0, item.price, item.currency, item.interval, item.intervalCount));
             planRequest.add("billing_cycles", cycles);
 
             JsonObject paymentPreferences = new JsonObject();

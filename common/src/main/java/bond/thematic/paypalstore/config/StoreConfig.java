@@ -1,6 +1,7 @@
 package bond.thematic.paypalstore.config;
 
 import bond.thematic.paypalstore.billing.Billing;
+import bond.thematic.paypalstore.billing.Intro;
 import bond.thematic.paypalstore.sale.Price;
 import bond.thematic.paypalstore.sale.Sale;
 import com.google.gson.Gson;
@@ -55,6 +56,15 @@ public class StoreConfig {
                                         + " has no expiryCommands: players keep its perks after they stop paying");
                             }
                         }
+                        if (item.intro != null && !(item.isSubscription && item.intro.price > 0)) {
+                            System.err.println("[PayPalStore] The intro of " + item.id
+                                    + " is ignored: it needs a price above 0 and a subscription");
+                            item.intro = null;
+                        }
+                        if (item.offerEnds() < 0) {
+                            System.err.println("[PayPalStore] " + item.id
+                                    + " is not for sale: write availableUntil like 2026-12-26T18:00");
+                        }
                         // Migration: If 'kit' is set but 'kits' is empty, add it
                         if (item.kit != null && !item.kit.isEmpty() && item.kits.isEmpty()) {
                             item.kits.add(item.kit);
@@ -102,6 +112,16 @@ public class StoreConfig {
         return Price.of(item.id, item.price, fixed ? List.of() : instance.sales, System.currentTimeMillis());
     }
 
+    /** Whether two items give the same thing, so a player needs only one of them. */
+    public static boolean samePerks(String itemId, String otherId) {
+        return perks(itemId).equals(perks(otherId));
+    }
+
+    private static String perks(String itemId) {
+        return instance.items.stream().filter(i -> i.id.equals(itemId) && i.perks != null && !i.perks.isBlank())
+                .map(i -> i.perks).findFirst().orElse(itemId);
+    }
+
     public static class ConfigData {
         public String clientId = "YOUR_CLIENT_ID";
         public String clientSecret = "YOUR_CLIENT_SECRET";
@@ -142,6 +162,7 @@ public class StoreConfig {
         public String priceFormat = "Price: %price% %currency%";
         public String salePriceFormat = "&6Price: &8&m%regular%&r &a%price% %currency% &e(%percent%% off)";
         public String saleEnds = "&e%sale% &7ends in &f%time%";
+        public String offerEnds = "&eOffer ends in &f%time%";
         public String clickToPreview = "Right-Click to Preview";
         public String clickToBuy = "Left-Click to Buy";
         public String buyButton = "Buy for %price% %currency%";
@@ -189,6 +210,27 @@ public class StoreConfig {
         public String interval = "MONTH"; // DAY, WEEK, MONTH, YEAR
         public int intervalCount = 1;
         public List<String> expiryCommands = new ArrayList<>();
+        public Intro intro; // the price of the first period, once per player
+        public String perks; // items with the same word here give the same perks: a player pays for only one
+
+        /** Not sold from this time on; written like a sale's dates. Players who have it keep it. */
+        public String availableUntil;
+
+        /** When it leaves the store: Long.MAX_VALUE when it stays, -1 when the date does not read. */
+        public long offerEnds() {
+            if (availableUntil == null || availableUntil.isBlank()) {
+                return Long.MAX_VALUE;
+            }
+            try {
+                return Sale.millis(availableUntil);
+            } catch (java.time.DateTimeException e) {
+                return -1;
+            }
+        }
+
+        public boolean offeredAt(long now) {
+            return now < offerEnds();
+        }
 
         // Runtime Cache (Not saved to config usually, but helpful if we save config
         // after creation)

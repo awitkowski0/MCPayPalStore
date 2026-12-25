@@ -129,6 +129,20 @@ Set `"isSubscription": true` on an item to charge for it repeatedly through PayP
 }
 ```
 
+To open with a different price for the first period, add an `intro`. This one costs 30 for 3 months, then 5 every month:
+
+```json
+"intro": { "price": 30.00, "interval": "MONTH", "intervalCount": 3 },
+"perks": "vip",
+"availableUntil": "2027-02-25T23:59-05:00"
+```
+
+-   **intro**: once per player.
+-   **perks**: give items with the same perks the same word here, such as a monthly and a 3-month one. A player can then pay for
+    only one of them, and keeps the perks while either is paid.
+-   **availableUntil**: works on any item. It leaves the store at that time, written like a sale's dates. Keep the item in the
+    config afterwards: its subscribers' renewals and expiry commands are read from it.
+
 PayPal is asked about every subscription once an hour. A cancelled one keeps its perks to the end of the paid period. A late
 payment gets 3 days before the perks end, and brings them back if it clears after that. Changing the price or interval makes a
 new PayPal plan for new subscribers; existing ones keep paying the old price.
