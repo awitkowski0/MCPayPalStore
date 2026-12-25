@@ -1,6 +1,9 @@
 package bond.thematic.paypalstore.ui;
 
+import bond.thematic.paypalstore.billing.Billing;
 import bond.thematic.paypalstore.config.StoreConfig;
+import bond.thematic.paypalstore.sale.Price;
+import bond.thematic.paypalstore.sale.Sale;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -86,6 +89,23 @@ public class ShopGui {
         }, Component.literal(finalTitle)));
     }
 
+    static String priceLine(StoreConfig.StoreItem item, Price price) {
+        StoreConfig.Messages messages = StoreConfig.get().messages;
+        String line = (price.onSale() ? messages.salePriceFormat.replace("%percent%", price.percent())
+                .replace("%regular%", Billing.money(price.regular())) : messages.priceFormat)
+                .replace("%price%", Billing.money(price.amount()))
+                .replace("%currency%", item.currency)
+                .replace("&", "§");
+        return item.isSubscription ? line + " / " + Billing.describe(item.interval, item.intervalCount) : line;
+    }
+
+    static String saleEndsLine(Price price) {
+        return StoreConfig.get().messages.saleEnds
+                .replace("%sale%", price.sale().name == null ? "Sale" : price.sale().name)
+                .replace("%time%", Sale.describe(price.sale().endMillis() - System.currentTimeMillis()))
+                .replace("&", "§");
+    }
+
     private static ItemStack buildListing(StoreConfig.StoreItem item) {
         net.minecraft.world.item.Item mcItem = BuiltInRegistries.ITEM.get(new ResourceLocation(
                 item.itemIcon != null && !item.itemIcon.isEmpty() ? item.itemIcon : "minecraft:emerald"));
@@ -103,11 +123,11 @@ public class ShopGui {
         }
         lore.add(Component.empty());
 
-        String priceStr = StoreConfig.get().messages.priceFormat
-                .replace("%price%", String.format("%.2f", item.price))
-                .replace("%currency%", item.currency)
-                .replace("&", "§");
-        lore.add(Component.literal(priceStr).withStyle(net.minecraft.ChatFormatting.GOLD));
+        Price price = StoreConfig.price(item);
+        lore.add(Component.literal(priceLine(item, price)).withStyle(net.minecraft.ChatFormatting.GOLD));
+        if (price.onSale()) {
+            lore.add(Component.literal(saleEndsLine(price)));
+        }
 
         if (item.requiredPermission != null && !item.requiredPermission.isEmpty()) {
             lore.add(Component.literal("Requires: " + item.requiredPermission)

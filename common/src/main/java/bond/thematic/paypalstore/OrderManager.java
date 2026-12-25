@@ -22,14 +22,14 @@ public class OrderManager {
     private static final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
 
     public static void createOrder(ServerPlayer player, bond.thematic.paypalstore.config.StoreConfig.StoreItem item,
-            Runnable onSuccess) {
+            double price, Runnable onSuccess) {
         player.sendSystemMessage(Component.literal("Creating secure payment link...").withStyle(ChatFormatting.YELLOW));
 
-        PayPalService.createOrder(item, player.getGameProfile().getName()).thenAccept(response -> {
+        PayPalService.createOrder(item, price, player.getGameProfile().getName()).thenAccept(response -> {
             pendingOrders.put(response.id, player.getUUID().toString());
             orderCallbacks.put(response.id, onSuccess);
 
-            bond.thematic.paypalstore.api.StoreEvents.ORDER_CREATED.invoker().onCreate(player, response.id, item.price,
+            bond.thematic.paypalstore.api.StoreEvents.ORDER_CREATED.invoker().onCreate(player, response.id, price,
                     item.currency);
 
             String orderMsg = bond.thematic.paypalstore.config.StoreConfig.get().messages.orderCreated

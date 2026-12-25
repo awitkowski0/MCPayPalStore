@@ -57,7 +57,7 @@ public class PayPalService {
     }
 
     public static CompletableFuture<OrderResponse> createOrder(
-            bond.thematic.paypalstore.config.StoreConfig.StoreItem item, String customId) {
+            bond.thematic.paypalstore.config.StoreConfig.StoreItem item, double price, String customId) {
         return getAccessToken().thenCompose(token -> {
             JsonObject orderRequest = new JsonObject();
             orderRequest.addProperty("intent", "CAPTURE");
@@ -65,7 +65,7 @@ public class PayPalService {
             JsonObject purchaseUnit = new JsonObject();
             JsonObject amountJson = new JsonObject();
             amountJson.addProperty("currency_code", item.currency);
-            amountJson.addProperty("value", Billing.money(item.price));
+            amountJson.addProperty("value", Billing.money(price));
             purchaseUnit.add("amount", amountJson);
             purchaseUnit.addProperty("custom_id", customId);
 
@@ -92,7 +92,7 @@ public class PayPalService {
 
             JsonObject unitAmount = new JsonObject();
             unitAmount.addProperty("currency_code", item.currency);
-            unitAmount.addProperty("value", Billing.money(item.price));
+            unitAmount.addProperty("value", Billing.money(price));
             itemObj.add("unit_amount", unitAmount);
 
             itemsArray.add(itemObj);

@@ -87,6 +87,27 @@ The configuration file is located at `config/paypal_store.json`.
     -   Use `%player%` as a placeholder for the username.
     -   Example: `"lp user %player% parent add vip"` or `"kit give %player% starter"`
 
+### Limited-time sales
+Discounts that start and end by themselves. The store shows the old price struck through, the new one, and the time left.
+
+```json
+"sales": [
+  {
+    "name": "Winter Sale",
+    "percentOff": 25,
+    "starts": "2026-12-26T18:00",
+    "ends": "2027-01-02T00:00",
+    "items": ["vip_rank"]
+  }
+]
+```
+
+-   **starts** / **ends**: in the server's time zone, or with an offset (`2026-12-26T18:00-05:00`). Leave `starts` out to start now.
+-   **items**: the item ids on sale. Leave it empty for the whole store.
+-   When two sales cover an item, the bigger one counts; they do not add up.
+-   Subscriptions and items with a `paymentUrl` keep their price, since it is set at PayPal.
+-   `messages.salePriceFormat` and `messages.saleEnds` change the wording.
+
 ### Subscriptions
 Set `"isSubscription": true` on an item to charge for it repeatedly through PayPal.
 -   **interval** / **intervalCount**: how often to charge: `DAY`, `WEEK`, `MONTH` or `YEAR`, every *count* of them. Default: every month.
@@ -118,6 +139,9 @@ new PayPal plan for new subscribers; existing ones keep paying the old price.
 
 ### Admin (OP)
 - `/buy reload`: Reloads the configuration file from disk.
+- `/buy sale start <percent> <duration> <itemId|all> [name]`: Starts a sale now, for example `/buy sale start 25 2d all Winter Sale`.
+- `/buy sale list`: Lists running and coming sales.
+- `/buy sale stop`: Ends the running sales.
 - `/buy test <itemId>`: Simulates a purchase for the sender (triggers rewards without payment).
 - `/buy give <player> <itemId>`: Forces a purchase logic for a specific player.
 - `/paypal complete-test <orderId>`: Manually completes a pending order (useful if PayPal callback fails).

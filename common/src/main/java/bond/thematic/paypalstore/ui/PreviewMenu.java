@@ -2,6 +2,7 @@ package bond.thematic.paypalstore.ui;
 
 import bond.thematic.paypalstore.billing.Billing;
 import bond.thematic.paypalstore.config.StoreConfig;
+import bond.thematic.paypalstore.sale.Price;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
@@ -35,13 +36,16 @@ public class PreviewMenu extends ChestMenu {
     private final StoreConfig.StoreItem item;
     private final ServerPlayer player;
     private final int page;
+    /** The price on the buy button. */
+    private final double shownPrice;
 
     public PreviewMenu(int syncId, Inventory playerInventory, Container container, ServerPlayer player,
-            StoreConfig.StoreItem item, int page) {
+            StoreConfig.StoreItem item, int page, double shownPrice) {
         super(MenuType.GENERIC_9x6, syncId, playerInventory, container, 6);
         this.player = player;
         this.item = item;
         this.page = page;
+        this.shownPrice = shownPrice;
     }
 
     public static void open(ServerPlayer player, StoreConfig.StoreItem item) {
@@ -83,6 +87,7 @@ public class PreviewMenu extends ChestMenu {
             inventory.setItem(SLOT_EXPIRY, info);
         }
 
+        Price price = StoreConfig.price(item);
         ItemStack buy = new ItemStack(Items.GREEN_CONCRETE);
         String buyStr;
         if (item.isSubscription) {
@@ -90,7 +95,7 @@ public class PreviewMenu extends ChestMenu {
                     + Billing.describe(item.interval, item.intervalCount);
         } else {
             buyStr = StoreConfig.get().messages.buyButton
-                    .replace("%price%", String.format("%.2f", item.price))
+                    .replace("%price%", Billing.money(price.amount()))
                     .replace("%currency%", item.currency)
                     .replace("&", "\u00a7");
         }
@@ -98,6 +103,13 @@ public class PreviewMenu extends ChestMenu {
             buy.setHoverName(Component.literal(buyStr).withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD));
         } else {
             buy.setHoverName(Component.empty());
+        }
+        if (price.onSale()) {
+            net.minecraft.nbt.ListTag lore = new net.minecraft.nbt.ListTag();
+            for (String line : java.util.List.of(ShopGui.priceLine(item, price), ShopGui.saleEndsLine(price))) {
+                lore.add(net.minecraft.nbt.StringTag.valueOf(Component.Serializer.toJson(Component.literal(line))));
+            }
+            buy.getOrCreateTagElement("display").put("Lore", lore);
         }
         inventory.setItem(SLOT_BUY, buy);
 
@@ -117,7 +129,7 @@ public class PreviewMenu extends ChestMenu {
         final int openPage = currentPage;
         final String finalTitle = title;
         player.openMenu(new SimpleMenuProvider((syncId, playerInventory, playerEntity) -> {
-            return new PreviewMenu(syncId, playerInventory, inventory, player, item, openPage);
+            return new PreviewMenu(syncId, playerInventory, inventory, player, item, openPage, price.amount());
         }, Component.literal(finalTitle)));
     }
 
@@ -274,7 +286,15 @@ public class PreviewMenu extends ChestMenu {
                     if (item.isSubscription) {
                         bond.thematic.paypalstore.SubscriptionManager.initiateSubscription(this.player, item);
                     } else {
-                        bond.thematic.paypalstore.OrderManager.createOrder(this.player, this.item, () -> {
+                        double price = StoreConfig.price(item).amount();
+                        if (price != shownPrice) {
+                            // A sale started or ended while the menu was open: show the new price before charging it.
+                            this.player.sendSystemMessage(Component.literal("The price of this item just changed. Please check it again.")
+                                    .withStyle(ChatFormatting.YELLOW));
+                            open(this.player, this.item, this.page);
+                            return;
+                        }
+                        bond.thematic.paypalstore.OrderManager.createOrder(this.player, this.item, price, () -> {
                             // Execute commands
                             for (String cmd : item.commands) {
                                 this.player.getServer().getCommands().performPrefixedCommand(
